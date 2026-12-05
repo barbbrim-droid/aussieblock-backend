@@ -983,7 +983,7 @@ def _capture_mixer_water(o, s) -> None:
 def _latest_temp_f(truck_label, s, max_age_min: int = 30):
     """Most recent mixer temp (°F) for a truck, or None. A freshness window keeps an
     hours-old reading from being stamped as the 'now' temp. Only a truck with a live
-    temp probe (currently RTS 7329) ever returns a value."""
+    temp probe ever returns a value."""
     if not truck_label:
         return None
     r = s.exec(
@@ -1003,8 +1003,8 @@ def _capture_transition_temp(carrier, new_status, s) -> None:
     """TxDOT temp rise: the instant an order/load goes EN ROUTE or POURING, stamp the
     truck's current mixer temp onto it (once per leg), so the batch ticket can show
     en route -> pour. `carrier` is an Order OR a Load — both carry truck_id and the two
-    mixer_temp_*_f fields. No-op for any truck without a live temp reading (so today,
-    effectively RTS 7329 only). The caller commits."""
+    mixer_temp_*_f fields. No-op for any truck without a live temp reading. The
+    caller commits."""
     if new_status not in ("enroute", "pouring"):
         return
     field = "mixer_temp_enroute_f" if new_status == "enroute" else "mixer_temp_pour_f"
@@ -3327,8 +3327,13 @@ def list_trucks(
     """Live truck positions (updated by the GPS poller in the background)."""
     # Latest mixer temperature (°F) per truck, for the live truck card. One pass over
     # recent readings that carry a temp; first hit per truck is the newest.
+    # Only a reading from the last MIXER_SHOW_HOURS counts: a probe that has
+    # stopped (or been taken off the truck) drops off the card instead of sitting
+    # there as "sensor down?" for weeks. The Mixer screen still has the history.
+    cutoff = datetime.utcnow() - timedelta(hours=config.MIXER_SHOW_HOURS)
     trows = s.exec(select(MixerReading)
                    .where(MixerReading.mix_temp_f.is_not(None))
+                   .where(MixerReading.received_at >= cutoff)
                    .order_by(MixerReading.received_at.desc(), MixerReading.id.desc())
                    .limit(300)).all()
     latest_temp, latest_batt, latest_at = {}, {}, {}

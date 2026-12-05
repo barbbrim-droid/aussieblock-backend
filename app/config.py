@@ -28,6 +28,11 @@ GEOCODE_API_KEY = os.getenv("GEOCODE_API_KEY", "").strip()
 # When there's no API key, run in mock mode so the app still works end-to-end.
 USE_MOCK_GPS = not bool(ONESTEP_API_KEY)
 
+# How long a mixer-sensor temperature/battery reading stays on the fleet card
+# and the driver app after it arrived. Past this the card drops it, so a probe
+# that has died or been removed doesn't sit there as "sensor down?" for weeks.
+MIXER_SHOW_HOURS = int(os.getenv("MIXER_SHOW_HOURS", "48"))
+
 # ── Fleet ──
 # Trucks that must be on the board: each label is added on deploy if no truck
 # carries that number yet ("RTS 5964" and "RTS5964" are the same truck). Trucks
