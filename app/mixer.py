@@ -301,7 +301,18 @@ def post_water_temp(body: WaterTempIn, _: None = Depends(require_device_key),
 
 @router.get("/water_temp")
 def list_water_temps(s: Session = Depends(get_session)):
-    """Latest batch-water-tank temp per station, newest first. Read-only (no auth) so
-    the dashboard can show a live tile."""
+    """Latest water-tank temp per station, newest first. Read-only (no auth) so the
+    dashboard can show a live tile."""
     q = select(MixerWaterTemp).order_by(MixerWaterTemp.received_at.desc())
     return [_water_temp_json(w) for w in s.exec(q).all()]
+
+
+@router.delete("/water_temp/{station}")
+def delete_water_temp(station: str, _: None = Depends(require_device_key),
+                      s: Session = Depends(get_session)):
+    """Remove a station's water-temp row (needs X-Device-Key) — for retiring a probe
+    or clearing a renamed/test station. Idempotent: ok even if already gone."""
+    row = s.exec(select(MixerWaterTemp).where(MixerWaterTemp.station == station)).first()
+    if row:
+        s.delete(row); s.commit()
+    return {"ok": True, "removed": station, "existed": row is not None}
