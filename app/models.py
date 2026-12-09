@@ -358,6 +358,20 @@ class MixerReading(SQLModel, table=True):
     order_ref: Optional[str] = Field(default=None, index=True)
 
 
+class MixerWaterTemp(SQLModel, table=True):
+    """Latest batch-water-tank temperature for one station (e.g. the plant's batch
+    water tank), posted by a standalone DS18B20 water-temp node over WiFi. NOT tied
+    to a load or truck — it's a live reading. One row per station label, upserted on
+    each post so the dashboard shows the current tank temp. Auto-created via
+    create_all — no migration needed."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    station: str = Field(index=True, unique=True)       # the device's station id, e.g. "Batch Plant"
+    temp_c: Optional[float] = None
+    temp_f: Optional[float] = None
+    fw: Optional[str] = None                             # device firmware version
+    received_at: datetime = Field(default_factory=datetime.utcnow)   # when the server stored it
+
+
 class MixerReset(SQLModel, table=True):
     """A staff-pressed 'zero the totals' marker for one truck's mixer display.
     Display-only: the readings endpoint shows 0 for the metric on any reading

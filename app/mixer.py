@@ -20,7 +20,7 @@ from sqlmodel import Session, select
 
 from .auth import require_staff
 from .db import get_session
-from .models import Load, MixerReading, MixerReset, Order, Truck, User
+from .models import Load, MixerReading, MixerReset, MixerWaterTemp, Order, Truck, User
 
 router = APIRouter(prefix="/api/mixer", tags=["mixer"])
 
@@ -244,3 +244,64 @@ def delete_reading(load_uid: str, _: None = Depends(require_device_key),
     if r:
         s.delete(r); s.commit()
     return {"ok": True, "removed": load_uid, "existed": r is not None}
+
+
+# ──────────────────────────── Batch water-tank temp ─────────────────────────
+# A standalone DS18B20 node in the plant's batch-water tank posts its current
+# temperature here on a timer (not per-load). We keep only the latest reading per
+# station so the dashboard can show a live "Batch Water Tank" tile.
+
+class WaterTempIn(BaseModel):
+    """A water-tank temp sample. `station` names which tank (e.g. "Batch Plant").
+    Send °C or °F (or both) — the server fills in whichever is missing."""
+    station: Optional[str] = None
+    temp_c: Optional[float] = None
+    temp_f: Optional[float] = None
+    fw: Optional[str] = None
+
+
+def _water_temp_json(w: MixerWaterTemp) -> dict:
+    return {
+        "station": w.station,
+        "temp_c": w.temp_c,
+        "temp_f": w.temp_f,
+        "fw": w.fw,
+        "received_at": w.received_at.isoformat() if w.received_at else None,
+    }
+
+
+@router.post("/water_temp")
+def post_water_temp(body: WaterTempIn, _: None = Depends(require_device_key),
+                    s: Session = Depends(get_session)):
+    """Record the latest batch-water-tank temp for a station (device only — needs
+    X-Device-Key). Upserts one row per station so the dashboard shows the current
+    tank temperature. If only one of °C/°F is sent, the other is computed."""
+    station = (body.station or "").strip() or "Batch Plant"
+
+    c, f = body.temp_c, body.temp_f
+    if c is None and f is not None:
+        c = (f - 32.0) * 5.0 / 9.0
+    if f is None and c is not None:
+        f = c * 9.0 / 5.0 + 32.0
+    if c is None and f is None:
+        raise HTTPException(422, "temp_c or temp_f is required")
+
+    row = s.exec(select(MixerWaterTemp).where(MixerWaterTemp.station == station)).first()
+    now = datetime.utcnow()
+    if row:
+        row.temp_c, row.temp_f = c, f
+        row.fw = (body.fw or "").strip() or None
+        row.received_at = now
+    else:
+        row = MixerWaterTemp(station=station, temp_c=c, temp_f=f,
+                             fw=(body.fw or "").strip() or None, received_at=now)
+    s.add(row); s.commit(); s.refresh(row)
+    return {"ok": True, "water_temp": _water_temp_json(row)}
+
+
+@router.get("/water_temp")
+def list_water_temps(s: Session = Depends(get_session)):
+    """Latest batch-water-tank temp per station, newest first. Read-only (no auth) so
+    the dashboard can show a live tile."""
+    q = select(MixerWaterTemp).order_by(MixerWaterTemp.received_at.desc())
+    return [_water_temp_json(w) for w in s.exec(q).all()]
