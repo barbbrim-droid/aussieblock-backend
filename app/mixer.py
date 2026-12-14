@@ -50,6 +50,7 @@ class MixerLoadIn(BaseModel):
     discharge_revs: Optional[int] = None
     max_rpm: Optional[float] = None
     avg_rpm: Optional[float] = None
+    dir: Optional[str] = None             # current drum direction: "charge" | "discharge" | "idle"
     pressure_idx_avg: Optional[float] = None
     pressure_idx_max: Optional[float] = None
     mix_temp_c: Optional[float] = None
@@ -83,6 +84,7 @@ def _reading_json(r: MixerReading) -> dict:
         "discharge_revs": r.discharge_revs,
         "max_rpm": r.max_rpm,
         "avg_rpm": r.avg_rpm,
+        "dir": r.dir,
         "pressure_idx_avg": r.pressure_idx_avg,
         "pressure_idx_max": r.pressure_idx_max,
         "mix_temp_c": r.mix_temp_c,
@@ -165,6 +167,7 @@ def post_load(body: MixerLoadIn, _: None = Depends(require_device_key),
     if body.discharge_revs is not None:   r.discharge_revs = body.discharge_revs
     if body.max_rpm is not None:          r.max_rpm = body.max_rpm
     if body.avg_rpm is not None:          r.avg_rpm = body.avg_rpm
+    if body.dir is not None:              r.dir = (body.dir or "").strip() or None
     if body.pressure_idx_avg is not None: r.pressure_idx_avg = body.pressure_idx_avg
     if body.pressure_idx_max is not None: r.pressure_idx_max = body.pressure_idx_max
     if body.mix_temp_c is not None:       r.mix_temp_c = body.mix_temp_c

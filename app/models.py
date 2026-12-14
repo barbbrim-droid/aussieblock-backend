@@ -348,6 +348,7 @@ class MixerReading(SQLModel, table=True):
     discharge_revs: Optional[int] = None               # revolutions while discharging
     max_rpm: Optional[float] = None
     avg_rpm: Optional[float] = None
+    dir: Optional[str] = None                          # current drum direction: "charge"|"discharge"|"idle"
     pressure_idx_avg: Optional[float] = None           # hydraulic pressure index (slump proxy)
     pressure_idx_max: Optional[float] = None
     mix_temp_c: Optional[float] = None

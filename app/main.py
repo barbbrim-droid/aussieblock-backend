@@ -3362,12 +3362,13 @@ def list_trucks(
                    .where(MixerReading.received_at >= cutoff)
                    .order_by(MixerReading.received_at.desc(), MixerReading.id.desc())
                    .limit(300)).all()
-    latest_revs, latest_rpm, latest_revs_at = {}, {}, {}
+    latest_revs, latest_rpm, latest_revs_at, latest_dir = {}, {}, {}, {}
     for r in drows:
         if r.truck_label and r.truck_label not in latest_revs:
             latest_revs[r.truck_label] = r.total_revs
             latest_rpm[r.truck_label] = r.avg_rpm
             latest_revs_at[r.truck_label] = r.received_at
+            latest_dir[r.truck_label] = r.dir
     # Aggregate haulers: today's weight tickets, so the fleet card can say what the
     # truck has hauled instead of pretending it has a concrete job.
     from .integrations import onestep_gps as _gps
@@ -3395,7 +3396,8 @@ def list_trucks(
          "mixer_updated_at": latest_at.get(t.label),
          "mixer_total_revs": latest_revs.get(t.label),
          "mixer_avg_rpm": latest_rpm.get(t.label),
-         "mixer_revs_at": latest_revs_at.get(t.label)}
+         "mixer_revs_at": latest_revs_at.get(t.label),
+         "mixer_dir": latest_dir.get(t.label)}
         for t in s.exec(select(Truck)).all()
     ]
 
