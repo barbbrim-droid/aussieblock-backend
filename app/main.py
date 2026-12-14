@@ -1144,6 +1144,9 @@ DEFAULT_MATERIALS = [
     {"name": "Slag",             "unit": "ton", "track_inventory": True,  "cost_rate": 165.0},   # $/ton delivered
     {"name": "Gravel",           "unit": "ton", "track_inventory": False, "cost_rate": 17.0, "haul_rate": 6.0},   # $/ton at the pit + $/ton to haul it in
     {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 6.0},
+    # Road base: hauled in and weight-ticketed like gravel/sand, but never batched into
+    # concrete, so it has no _MATERIAL_SPEC entry (no batch-data key to read usage from).
+    {"name": "Base",             "unit": "ton", "track_inventory": False, "cost_rate": 5.5, "haul_rate": 6.0},
     {"name": "Mac Matrix Fiber", "unit": "lb",  "track_inventory": False},
     {"name": "Masterset Delvo",  "unit": "oz",  "track_inventory": False},
     {"name": "Water Reducer",    "unit": "oz",  "track_inventory": False},
@@ -5306,7 +5309,7 @@ def _wt_json(t: WeightTicket) -> dict:
 
 def _wt_aggregate_materials(s: Session) -> list:
     """Materials a weight ticket can be logged against: the usage-tracked
-    aggregates (Gravel, Sand — anything priced per ton that isn't a silo)."""
+    aggregates (Gravel, Sand, Base — anything priced per ton that isn't a silo)."""
     _ensure_materials(s)
     out = []
     for m in s.exec(select(Material)).all():
@@ -5333,7 +5336,9 @@ def _wt_material_for(name: str, material_id, s: Session):
     for m in mats:
         if m.name.strip().lower() in n:
             return m
-    if any(k in n for k in ("gravel", "rock", "stone", "lime", "base", "3/4", "1\"", "pea", "#57", "57")):
+    if "base" in n:   # 'Flex Base', 'Road Base', 'Crushed Base' → Base, not Gravel
+        return next((m for m in mats if m.name.lower() == "base"), None)
+    if any(k in n for k in ("gravel", "rock", "stone", "lime", "3/4", "1\"", "pea", "#57", "57")):
         return next((m for m in mats if m.name.lower() == "gravel"), None)
     if "sand" in n or "fines" in n or "screening" in n:
         return next((m for m in mats if m.name.lower() == "sand"), None)
