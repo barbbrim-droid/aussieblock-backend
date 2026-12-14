@@ -1146,7 +1146,7 @@ DEFAULT_MATERIALS = [
     {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 6.0},
     # Road base: hauled in and weight-ticketed like gravel/sand, but never batched into
     # concrete, so it has no _MATERIAL_SPEC entry (no batch-data key to read usage from).
-    {"name": "Base",             "unit": "ton", "track_inventory": False, "cost_rate": 5.5, "haul_rate": 6.0},
+    {"name": "Base",             "unit": "ton", "track_inventory": False, "cost_rate": 5.5, "haul_rate": 8.5},
     {"name": "Mac Matrix Fiber", "unit": "lb",  "track_inventory": False},
     {"name": "Masterset Delvo",  "unit": "oz",  "track_inventory": False},
     {"name": "Water Reducer",    "unit": "oz",  "track_inventory": False},
