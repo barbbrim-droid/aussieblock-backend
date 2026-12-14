@@ -68,6 +68,7 @@ _COLUMN_MIGRATIONS = {
         "site_lat": "FLOAT", "site_lng": "FLOAT", "completed_at": "VARCHAR", "driver_notes": "VARCHAR",
         "mixer_water_gal": "FLOAT", "mixer_temp_f": "FLOAT",
         "mixer_temp_enroute_f": "FLOAT", "mixer_temp_pour_f": "FLOAT",
+        "mixer_total_revs": "INTEGER",
         "onsite_at": "DATETIME", "departed_at": "DATETIME",
         "batch_status": "VARCHAR",
     },

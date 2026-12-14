@@ -123,6 +123,9 @@ class Order(SQLModel, table=True):
     # On-site water (gal) totalled from the truck's mixer sensor, frozen onto the
     # order when it's completed. Shown on the batch ticket. None = not captured yet.
     mixer_water_gal: Optional[float] = None
+    # Total drum revolutions for this load, from the truck's drum-rotation sensor,
+    # frozen onto the order at completion. Shown on the batch ticket (TxDOT). None = not captured.
+    mixer_total_revs: Optional[int] = None
     # First-batch concrete temperature (°F) from the truck's mixer temp sensor,
     # frozen onto the order at completion. Shown on the batch ticket. None = not captured.
     mixer_temp_f: Optional[float] = None

@@ -136,15 +136,14 @@ def post_load(body: MixerLoadIn, _: None = Depends(require_device_key),
               s: Session = Depends(get_session)):
     """Record one load's mixer telemetry (device only — needs X-Device-Key).
 
-    Idempotent on `load_uid`: a resend of the same load returns the stored row
-    instead of creating a duplicate (devices retry on flaky cell coverage)."""
+    Upsert on `load_uid`: a live device re-posts the same load_uid as the load runs
+    (every ~30 s), so a matching row is refreshed in place rather than duplicated —
+    this keeps one row per load whose figures climb as the drum turns. A field sent as
+    null leaves the stored value untouched (a partial post never wipes data), and an
+    already-claimed reading keeps its order_ref."""
     uid = (body.load_uid or "").strip()
     if not uid:
         raise HTTPException(422, "load_uid is required")
-
-    existing = s.exec(select(MixerReading).where(MixerReading.load_uid == uid)).first()
-    if existing:
-        return {"ok": True, "duplicate": True, "reading": _reading_json(existing)}
 
     # Best-effort link to a Truck by matching the device's truck_id to Truck.label.
     truck_label = (body.truck_id or "").strip() or None
@@ -154,28 +153,28 @@ def post_load(body: MixerLoadIn, _: None = Depends(require_device_key),
         if t:
             truck_id = t.id
 
-    r = MixerReading(
-        load_uid=uid,
-        truck_label=truck_label,
-        truck_id=truck_id,
-        started_at=_from_epoch(body.started_at),
-        ended_at=_from_epoch(body.ended_at),
-        gallons=body.gallons,
-        total_revs=body.total_revs,
-        charge_revs=body.charge_revs,
-        discharge_revs=body.discharge_revs,
-        max_rpm=body.max_rpm,
-        avg_rpm=body.avg_rpm,
-        pressure_idx_avg=body.pressure_idx_avg,
-        pressure_idx_max=body.pressure_idx_max,
-        mix_temp_c=body.mix_temp_c,
-        mix_temp_f=body.mix_temp_f,
-        batt_pct=body.batt_pct,
-        batt_v=body.batt_v,
-        fw=(body.fw or "").strip() or None,
-    )
+    existing = s.exec(select(MixerReading).where(MixerReading.load_uid == uid)).first()
+    r = existing or MixerReading(load_uid=uid)
+    r.truck_label = truck_label
+    r.truck_id = truck_id
+    if body.started_at is not None: r.started_at = _from_epoch(body.started_at)
+    if body.ended_at is not None:   r.ended_at = _from_epoch(body.ended_at)
+    if body.gallons is not None:          r.gallons = body.gallons
+    if body.total_revs is not None:       r.total_revs = body.total_revs
+    if body.charge_revs is not None:      r.charge_revs = body.charge_revs
+    if body.discharge_revs is not None:   r.discharge_revs = body.discharge_revs
+    if body.max_rpm is not None:          r.max_rpm = body.max_rpm
+    if body.avg_rpm is not None:          r.avg_rpm = body.avg_rpm
+    if body.pressure_idx_avg is not None: r.pressure_idx_avg = body.pressure_idx_avg
+    if body.pressure_idx_max is not None: r.pressure_idx_max = body.pressure_idx_max
+    if body.mix_temp_c is not None:       r.mix_temp_c = body.mix_temp_c
+    if body.mix_temp_f is not None:       r.mix_temp_f = body.mix_temp_f
+    if body.batt_pct is not None:         r.batt_pct = body.batt_pct
+    if body.batt_v is not None:           r.batt_v = body.batt_v
+    if (body.fw or "").strip():           r.fw = body.fw.strip()
+    r.received_at = datetime.utcnow()
     s.add(r); s.commit(); s.refresh(r)
-    return {"ok": True, "duplicate": False, "reading": _reading_json(r)}
+    return {"ok": True, "duplicate": existing is not None, "reading": _reading_json(r)}
 
 
 def _apply_resets(j: dict, received_at, resets: dict) -> dict:

@@ -494,6 +494,7 @@ def _order_json(o: Order, s: Session, ctx=None) -> dict:
         "onsite_at": (o.onsite_at.isoformat() + "Z") if o.onsite_at else None,
         "departed_at": (o.departed_at.isoformat() + "Z") if o.departed_at else None,
         "mixer_water_gal": o.mixer_water_gal,
+        "mixer_total_revs": o.mixer_total_revs,
         "mixer_temp_f": o.mixer_temp_f,
         "mixer_temp_enroute_f": o.mixer_temp_enroute_f,
         "mixer_temp_pour_f": o.mixer_temp_pour_f,
@@ -954,11 +955,13 @@ def _has_original(ref: str, batch_ticket: str | None) -> bool:
 
 
 def _capture_mixer_water(o, s) -> None:
-    """When an order is completed, total the truck's on-site mixer water for this job
-    — the auto-posted 'truck…' readings not yet claimed by an order — freeze it onto
-    the order, and tag those readings with this order so the next job can't
-    double-count them. Idempotent: a no-op once the order already has a total. The
-    caller commits."""
+    """When an order is completed, freeze the truck's on-site mixer telemetry for this
+    job — the auto-posted 'truck…' readings not yet claimed by an order — onto the
+    order (total water gallons, and total drum revolutions for the TxDOT ticket), and
+    tag those readings with this order so the next job can't double-count them.
+    Idempotent: a no-op once this order's readings are already claimed. The caller
+    commits. Only sets a metric when the readings actually carry it, so a drum-only
+    truck (no water probe) doesn't get a bogus 0.0 gal line, and vice versa."""
     if o.mixer_water_gal is not None or not o.truck_id:
         return
     t = s.get(Truck, o.truck_id)
@@ -973,7 +976,12 @@ def _capture_mixer_water(o, s) -> None:
     ).all()
     if not rows:
         return
-    o.mixer_water_gal = round(sum(r.gallons or 0 for r in rows), 1)
+    water_rows = [r for r in rows if r.gallons is not None]
+    if water_rows:
+        o.mixer_water_gal = round(sum(r.gallons or 0 for r in water_rows), 1)
+    revs_rows = [r for r in rows if r.total_revs is not None]
+    if revs_rows:
+        o.mixer_total_revs = int(round(sum(r.total_revs or 0 for r in revs_rows)))
     for r in rows:
         r.order_ref = o.ref
         s.add(r)
@@ -1867,7 +1875,7 @@ def _brand_order_ticket_bg(ref: str, raw: bytes, name: str) -> None:
                 order_mix=o.mix, order_qty=o.qty,
                 price_sheet=pricing.load_sheet(),
                 order_admixtures=o.admixtures or "", return_data=True,
-                mixer_water=o.mixer_water_gal,
+                mixer_water=o.mixer_water_gal, mixer_total_revs=o.mixer_total_revs,
                 mixer_temp_enroute=o.mixer_temp_enroute_f, mixer_temp_pour=o.mixer_temp_pour_f,
                 truck=trk)
             if branded:
@@ -1911,7 +1919,7 @@ def _brand_load_ticket_bg(ref: str, seq: int, raw: bytes, name: str) -> None:
                 order_mix=o.mix, order_qty=ld.qty,
                 price_sheet=pricing.load_sheet(),
                 order_admixtures=o.admixtures or "", return_data=True, load_label=label,
-                mixer_water=o.mixer_water_gal,
+                mixer_water=o.mixer_water_gal, mixer_total_revs=o.mixer_total_revs,
                 mixer_temp_enroute=ld.mixer_temp_enroute_f, mixer_temp_pour=ld.mixer_temp_pour_f,
                 truck=trk)
             if branded:
@@ -3346,6 +3354,20 @@ def list_trucks(
             latest_at[r.truck_label] = r.received_at
         if r.truck_label and r.batt_pct is not None and r.truck_label not in latest_batt:
             latest_batt[r.truck_label] = r.batt_pct
+    # Latest drum revolutions / speed per truck, for the live driver readout. Separate
+    # pass because a drum-rotation node posts no temperature, so its readings are
+    # filtered out of the temp query above.
+    drows = s.exec(select(MixerReading)
+                   .where(MixerReading.total_revs.is_not(None))
+                   .where(MixerReading.received_at >= cutoff)
+                   .order_by(MixerReading.received_at.desc(), MixerReading.id.desc())
+                   .limit(300)).all()
+    latest_revs, latest_rpm, latest_revs_at = {}, {}, {}
+    for r in drows:
+        if r.truck_label and r.truck_label not in latest_revs:
+            latest_revs[r.truck_label] = r.total_revs
+            latest_rpm[r.truck_label] = r.avg_rpm
+            latest_revs_at[r.truck_label] = r.received_at
     # Aggregate haulers: today's weight tickets, so the fleet card can say what the
     # truck has hauled instead of pretending it has a concrete job.
     from .integrations import onestep_gps as _gps
@@ -3370,7 +3392,10 @@ def list_trucks(
          "gps_odometer_reported": t.gps_odometer_reported,
          "mixer_temp_f": latest_temp.get(t.label),
          "mixer_batt_pct": latest_batt.get(t.label),
-         "mixer_updated_at": latest_at.get(t.label)}
+         "mixer_updated_at": latest_at.get(t.label),
+         "mixer_total_revs": latest_revs.get(t.label),
+         "mixer_avg_rpm": latest_rpm.get(t.label),
+         "mixer_revs_at": latest_revs_at.get(t.label)}
         for t in s.exec(select(Truck)).all()
     ]
 

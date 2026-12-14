@@ -356,6 +356,14 @@ def _to_generator_data(p, cfg):
             data["process"]["Concrete temp rise"] = f"+{float(tp) - float(te):.0f} °F"
     except (TypeError, ValueError):
         pass
+    # Total drum revolutions for the load, from the truck's drum-rotation sensor (TxDOT).
+    # Its own process-block line, like the water/temp lines. None = no reading.
+    dr = cfg.get("_mixer_total_revs")
+    if dr is not None:
+        try:
+            data["process"]["Drum revolutions"] = f"{int(round(float(dr))):,}"
+        except (TypeError, ValueError):
+            pass
 
     # Pricing block, from the price sheet + order context (set by convert()).
     px = cfg.get("_pricing") or {}
