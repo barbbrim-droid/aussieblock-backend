@@ -1142,8 +1142,8 @@ _MATERIAL_SPEC = {
 DEFAULT_MATERIALS = [
     {"name": "Portland",         "unit": "ton", "track_inventory": True,  "cost_rate": 210.0},   # $/ton delivered
     {"name": "Slag",             "unit": "ton", "track_inventory": True,  "cost_rate": 165.0},   # $/ton delivered
-    {"name": "Gravel",           "unit": "ton", "track_inventory": False, "cost_rate": 17.0, "haul_rate": 6.0},   # $/ton at the pit + $/ton to haul it in
-    {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 6.0},
+    {"name": "Gravel",           "unit": "ton", "track_inventory": False, "cost_rate": 17.0, "haul_rate": 8.5},   # $/ton at the pit + $/ton to haul it in
+    {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 8.5},
     # Commercial Base (road base): hauled in and weight-ticketed like gravel/sand, but never batched into
     # concrete, so it has no _MATERIAL_SPEC entry (no batch-data key to read usage from).
     {"name": "Commercial Base",  "unit": "ton", "track_inventory": False, "cost_rate": 5.5, "haul_rate": 8.5},
@@ -1214,6 +1214,10 @@ RATE_REVISIONS = [
     # $/oz rate, which inflated material cost and pulled the margin down. Usage
     # is still tracked; it just costs nothing.
     {"effective": "2026-09-14", "material": "E5 LFA", "cost_rate": 0.0},
+    # 2026-12-14: haul-in is one rate for every aggregate — $8.50/ton. Only the
+    # haul changes; each material's pit price is left as the office set it.
+    {"effective": "2026-12-14", "material": "Gravel", "haul_rate": 8.5},
+    {"effective": "2026-12-14", "material": "Sand",   "haul_rate": 8.5},
 ]
 
 
@@ -1227,7 +1231,8 @@ def _apply_rate_revisions(s: Session) -> None:
         m = mats.get(rev["material"].strip().lower())
         if not m or (m.rates_revision or "") >= rev["effective"]:
             continue   # already applied (or superseded)
-        m.cost_rate = rev["cost_rate"]
+        if "cost_rate" in rev:
+            m.cost_rate = rev["cost_rate"]
         if "haul_rate" in rev:
             m.haul_rate = rev["haul_rate"]
         m.rates_revision = rev["effective"]
@@ -1237,12 +1242,14 @@ def _apply_rate_revisions(s: Session) -> None:
                                                    WeightTicket.ticket_date >= rev["effective"])).all():
             if t.reviewed:
                 continue
-            t.material_rate = rev["cost_rate"]
+            if "cost_rate" in rev:
+                t.material_rate = rev["cost_rate"]
             if "haul_rate" in rev:
                 t.haul_rate = rev["haul_rate"]
             s.add(t)
-        print(f"rate revision {rev['effective']} applied to {m.name}: ${rev['cost_rate']}/{m.unit}"
-              + (f" + ${rev['haul_rate']}/ton haul" if "haul_rate" in rev else ""))
+        print(f"rate revision {rev['effective']} applied to {m.name}:"
+              + (f" ${rev['cost_rate']}/{m.unit}" if "cost_rate" in rev else "")
+              + (f" ${rev['haul_rate']}/ton haul" if "haul_rate" in rev else ""))
     if changed:
         s.commit()
 
