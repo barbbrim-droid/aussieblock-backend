@@ -376,6 +376,22 @@ class MixerWaterTemp(SQLModel, table=True):
     received_at: datetime = Field(default_factory=datetime.utcnow)   # when the server stored it
 
 
+class WaterValveState(SQLModel, table=True):
+    """Live state of a 120V water fill solenoid valve, as reported by an ESP32
+    reading the float switch through the relay module. The relay system switches
+    the valve on its own (float NO continuity -> solenoid energized -> valve OPEN,
+    filling; float continuity -> solenoid off -> valve CLOSED); the ESP32 only
+    watches and reports. One row per station, upserted. Auto-created via
+    create_all — no migration needed."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    station: str = Field(index=True, unique=True)       # e.g. "Water Fill"
+    valve_open: bool = False                             # True = solenoid energized, filling
+    changed_at: Optional[datetime] = None                # when it last flipped (server time)
+    device_id: Optional[str] = None
+    fw: Optional[str] = None
+    received_at: datetime = Field(default_factory=datetime.utcnow)
+
+
 class MixerReset(SQLModel, table=True):
     """A staff-pressed 'zero the totals' marker for one truck's mixer display.
     Display-only: the readings endpoint shows 0 for the metric on any reading

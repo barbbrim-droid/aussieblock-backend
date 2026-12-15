@@ -20,7 +20,7 @@ from sqlmodel import Session, select
 
 from .auth import require_staff
 from .db import get_session
-from .models import Load, MixerReading, MixerReset, MixerWaterTemp, Order, Truck, User
+from .models import Load, MixerReading, MixerReset, MixerWaterTemp, Order, Truck, User, WaterValveState
 
 router = APIRouter(prefix="/api/mixer", tags=["mixer"])
 
@@ -315,6 +315,66 @@ def delete_water_temp(station: str, _: None = Depends(require_device_key),
     """Remove a station's water-temp row (needs X-Device-Key) — for retiring a probe
     or clearing a renamed/test station. Idempotent: ok even if already gone."""
     row = s.exec(select(MixerWaterTemp).where(MixerWaterTemp.station == station)).first()
+    if row:
+        s.delete(row); s.commit()
+    return {"ok": True, "removed": station, "existed": row is not None}
+
+
+# ──────────────────────────── Water fill valve ──────────────────────────────
+# The relay system opens/closes a 120V fill solenoid from a float switch; an ESP32
+# reads the same state and posts it here so the dashboard can show OPEN / CLOSED.
+
+class WaterValveIn(BaseModel):
+    station: Optional[str] = None
+    valve_open: bool
+    device_id: Optional[str] = None
+    fw: Optional[str] = None
+
+
+def _water_valve_json(v: WaterValveState) -> dict:
+    return {
+        "station": v.station,
+        "valve_open": v.valve_open,
+        "changed_at": v.changed_at.isoformat() if v.changed_at else None,
+        "device_id": v.device_id,
+        "fw": v.fw,
+        "received_at": v.received_at.isoformat() if v.received_at else None,
+    }
+
+
+@router.post("/water_valve")
+def post_water_valve(body: WaterValveIn, _: None = Depends(require_device_key),
+                     s: Session = Depends(get_session)):
+    """Record the current fill-valve state for a station (device only — needs
+    X-Device-Key). Upserts one row per station; `changed_at` moves only when the
+    state actually flips, so the dashboard can say how long it's been open."""
+    station = (body.station or "").strip() or "Water Fill"
+    row = s.exec(select(WaterValveState).where(WaterValveState.station == station)).first()
+    now = datetime.utcnow()
+    if row is None:
+        row = WaterValveState(station=station, valve_open=body.valve_open, changed_at=now)
+    elif row.valve_open != body.valve_open:
+        row.valve_open = body.valve_open
+        row.changed_at = now
+    row.device_id = (body.device_id or "").strip() or None
+    row.fw = (body.fw or "").strip() or None
+    row.received_at = now
+    s.add(row); s.commit(); s.refresh(row)
+    return {"ok": True, "water_valve": _water_valve_json(row)}
+
+
+@router.get("/water_valve")
+def list_water_valves(s: Session = Depends(get_session)):
+    """Latest fill-valve state per station. Read-only (no auth) for the dashboard."""
+    q = select(WaterValveState).order_by(WaterValveState.station)
+    return [_water_valve_json(v) for v in s.exec(q).all()]
+
+
+@router.delete("/water_valve/{station}")
+def delete_water_valve(station: str, _: None = Depends(require_device_key),
+                       s: Session = Depends(get_session)):
+    """Remove a station's valve row (needs X-Device-Key). Idempotent."""
+    row = s.exec(select(WaterValveState).where(WaterValveState.station == station)).first()
     if row:
         s.delete(row); s.commit()
     return {"ok": True, "removed": station, "existed": row is not None}
