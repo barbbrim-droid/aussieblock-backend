@@ -1927,6 +1927,10 @@ def _brand_load_ticket_bg(ref: str, seq: int, raw: bytes, name: str) -> None:
             # "Load N of M" so the customer's ticket shows which load it is.
             total_loads = len(s.exec(select(Load).where(Load.order_id == o.id)).all())
             label = f"{seq} of {total_loads}" if total_loads > 1 else str(seq)
+            # Running volume: yards already on the pour's earlier loads (this load's
+            # own yards are added from its ticket inside convert).
+            prior = sum(pricing._num(x.qty) for x in s.exec(
+                select(Load).where(Load.order_id == o.id, Load.seq < seq)).all())
             branded, parsed_bd, ticket_qty = ticket_convert.convert(
                 raw, name, customer_name=cust, site=o.site,
                 order_mix=o.mix, order_qty=ld.qty,
@@ -1934,7 +1938,7 @@ def _brand_load_ticket_bg(ref: str, seq: int, raw: bytes, name: str) -> None:
                 order_admixtures=o.admixtures or "", return_data=True, load_label=label,
                 mixer_water=o.mixer_water_gal, mixer_total_revs=o.mixer_total_revs,
                 mixer_temp_enroute=ld.mixer_temp_enroute_f, mixer_temp_pour=ld.mixer_temp_pour_f,
-                truck=trk)
+                truck=trk, prior_yards=prior, pour_ordered=o.qty)
             if branded:
                 fname = f"{prefix}.pdf"
                 with open(os.path.join(_batch_ticket_dir(), fname), "wb") as fh:

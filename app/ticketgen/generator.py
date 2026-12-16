@@ -95,6 +95,29 @@ def render_ticket(data, out_path):
     for line in [c["addr"], c["city"], c["phone"], c["emails"]]:
         pdf.set_xy(cx, yy); pdf.cell(95, 3.6, line); yy += 3.6
 
+    # running volume on a pour — top right, big, so it's seen at a glance
+    rv = d.get("running")
+    if rv:
+        def _yd(v):
+            return f"{round(float(v), 2):g}"
+        bw, bh = 58, 21
+        rx = 10 + W - bw
+        pdf.set_draw_color(*ORANGE); pdf.set_line_width(0.6)
+        pdf.rect(rx, top_y, bw, bh)
+        pdf.set_xy(rx, top_y + 1.2); pdf.set_font("DejaVu", "B", 7); pdf.set_text_color(*ORANGE)
+        pdf.cell(bw, 3.5, "RUNNING VOLUME", align="C")
+        pdf.set_xy(rx, top_y + 5.2); pdf.set_font("DejaVu", "B", 18); pdf.set_text_color(*INK)
+        pdf.cell(bw, 8, f"{_yd(rv['total'])} yd³", align="C")
+        sub = []
+        if rv.get("ordered"):
+            sub.append(f"of {_yd(rv['ordered'])} yd³ ordered")
+        if rv.get("load"):
+            sub.append(f"Load {rv['load']}")
+        if sub:
+            pdf.set_xy(rx, top_y + 14.2); pdf.set_font("DejaVu", "", 7); pdf.set_text_color(55, 65, 81)
+            pdf.cell(bw, 3.5, "  ·  ".join(sub), align="C")
+        pdf.set_line_width(0.2)
+
     pdf.set_y(top_y + 22)
     pdf.ln(1)
     # orange rule

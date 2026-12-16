@@ -28,6 +28,8 @@
   "sales_tax_pct": 8.25,
   "vision_model": "claude-sonnet-4-6",
   "default_max_wc": 0.7,
+  "slump_in": 5,
+  "slump_tol_in": 1,
   "sand_moisture_pct": 2.0,
   "rock_moisture_pct": 0.3,
   "max_wc_by_recipe": {

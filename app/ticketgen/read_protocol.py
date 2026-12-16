@@ -276,12 +276,13 @@ def _to_generator_data(p, cfg):
         if printed > 0 and (wc_calc is None or printed > wc_calc):
             wc_calc = printed
     binder_lb = binder_calc if binder_calc > 0 else _num(t.get("binder_sum"))
-    # Concrete slump shown on the ticket = REQUESTED (set) slump +/- 1.5", not the
-    # measured actual value.
-    _ss = re.search(r"[\d.]+", pr.get("slump_set") or "")
-    req = _ss.group() if _ss else ""
-    req_slump = f"{req} in" if req else (pr.get("slump", "") or "")
-    concrete_slump = f"{req} in (+/- 1.5 in)" if req else (pr.get("slump", "") or "-")
+    # Concrete slump shown on the ticket = the yard's standard target slump and
+    # tolerance from ticket_config.json (slump_in / slump_tol_in, default 5" +/- 1"),
+    # not the plant's set or measured value.
+    req = f"{_num(cfg.get('slump_in', 5)):g}"
+    tol = f"{_num(cfg.get('slump_tol_in', 1)):g}"
+    req_slump = f"{req} in"
+    concrete_slump = f"{req} in (+/- {tol} in)"
     qty = o.get("qty", "") or ""
     yards = _num(qty) or _num((cfg.get("_pricing") or {}).get("order_qty")) or 0
     # TxDOT: MasterFiber MAC 330 is dosed per the ORDER, not the dornerBatch

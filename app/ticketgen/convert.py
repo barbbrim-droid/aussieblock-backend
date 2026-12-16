@@ -212,7 +212,7 @@ def convert(data: bytes, filename: str, customer_name: str = None, site: str = N
             order_mix: str = None, order_qty=None, price_sheet: dict = None,
             order_admixtures: str = "", return_data: bool = False, load_label: str = None,
             mixer_water=None, mixer_temp_enroute=None, mixer_temp_pour=None, truck: str = None,
-            mixer_total_revs=None):
+            mixer_total_revs=None, prior_yards=None, pour_ordered=None):
     """Read the uploaded ticket and render the branded PDF. Returns PDF bytes, or
     (pdf_bytes, batch_data, ticket_qty) when return_data=True — batch_data is the
     parsed nested record for a typed protocol (with cement & slag actuals), else
@@ -251,6 +251,12 @@ def convert(data: bytes, filename: str, customer_name: str = None, site: str = N
                     d["order"]["vrn"] = truck
                 if load_label:
                     d["order"]["load_no"] = load_label       # "3 of 6" — which load of the pour
+            # Running volume on a pour: yards on earlier loads + this ticket's yards,
+            # shown top-right so the crew can see where the pour stands.
+            if prior_yards is not None:
+                this_qty = _ticket_qty(d, typed=True) or _qty_num(order_qty) or 0.0
+                d["running"] = {"total": float(prior_yards) + this_qty,
+                                "ordered": _qty_num(pour_ordered), "load": load_label or ""}
             generator.render_ticket(d, out.name)
             ticket_qty = _ticket_qty(d, typed=True)
             try:
