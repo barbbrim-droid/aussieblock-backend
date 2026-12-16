@@ -1141,7 +1141,7 @@ _MATERIAL_SPEC = {
 # material is created and to an existing one whose rate is still 0 — a rate set on
 # the Materials screen is never overwritten.
 DEFAULT_MATERIALS = [
-    {"name": "Portland",         "unit": "ton", "track_inventory": True,  "cost_rate": 210.0},   # $/ton delivered
+    {"name": "Portland",         "unit": "ton", "track_inventory": True,  "cost_rate": 190.0},   # $/ton delivered
     {"name": "Slag",             "unit": "ton", "track_inventory": True,  "cost_rate": 165.0},   # $/ton delivered
     {"name": "Gravel",           "unit": "ton", "track_inventory": False, "cost_rate": 17.0, "haul_rate": 8.5},   # $/ton at the pit + $/ton to haul it in
     {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 8.5},
@@ -1220,7 +1220,30 @@ RATE_REVISIONS = [
     # haul changes; each material's pit price is left as the office set it.
     {"effective": "2026-12-14", "material": "Gravel", "haul_rate": 8.5},
     {"effective": "2026-12-14", "material": "Sand",   "haul_rate": 8.5},
+    # 2026-12-16: grey Portland cement is now $190/ton delivered (was $210).
+    # "was" keeps usage BEFORE the effective date costed at the old price.
+    {"effective": "2026-12-16", "material": "Portland", "cost_rate": 190.0, "was": 210.0},
 ]
+
+
+def _cost_rate_on(m, day: str) -> float:
+    """A material's $/unit on a given day (YYYY-MM-DD). From its latest revision on,
+    that's the material's current rate (so a later edit on the Materials screen still
+    applies); before a revision that records the old price ("was"), it's that old
+    price — so a price change costs usage from its effective date only. No day, or a
+    revision without "was", leaves the current rate (the original behaviour)."""
+    rate = m.cost_rate or 0.0
+    if not day:
+        return rate
+    revs = sorted((r for r in RATE_REVISIONS
+                   if r["material"].strip().lower() == (m.name or "").strip().lower() and "cost_rate" in r),
+                  key=lambda r: r["effective"], reverse=True)
+    for r in revs:
+        if day >= r["effective"]:
+            break
+        if "was" in r:
+            rate = r["was"]
+    return rate
 
 
 def _apply_rate_revisions(s: Session) -> None:
@@ -1375,7 +1398,7 @@ def _materials_summary(s: Session, frm: str = None, to: str = None) -> dict:
         cutoff = m.counted_on or ""
         # used_native = within the requested window (what's shown as "used"/cost);
         # bal_native = cutoff..now regardless of window, used only for the silo balance.
-        used_native = used_ticket_native = bal_native = 0.0
+        used_native = used_ticket_native = bal_native = cost_native = 0.0
         for c in completed:
             done = c["done"]
             if cutoff and done < cutoff:
@@ -1389,11 +1412,12 @@ def _materials_summary(s: Session, frm: str = None, to: str = None) -> dict:
             if (not frm or done >= frm) and (not to or done <= to):
                 used_native += ticket + est
                 used_ticket_native += ticket
+                cost_native += (ticket + est) * _cost_rate_on(m, done[:10])
         conv = TONS_PER_LB if to_ton else 1.0
         used = used_native * conv
         used_ticket = used_ticket_native * conv
         balance_used = bal_native * conv
-        cost = used * (m.cost_rate or 0)
+        cost = cost_native * conv   # each day's usage at that day's rate
         total_cost += cost
         item = {
             "id": m.id, "name": m.name, "unit": unit,
@@ -6558,7 +6582,7 @@ def profit_report_pdf(_: User = Depends(require_finance), s: Session = Depends(g
 _EST_FIELD = {"cement": "cement_lb_yd", "slag": "slag_lb_yd"}
 
 
-def _order_material_lines(o: Order, s: Session, mats: list, designs: list):
+def _order_material_lines(o: Order, s: Session, mats: list, designs: list, day: str = None):
     """What one completed order consumed, per tracked material: {name: {used (in the
     material's unit), cost, delivery, estimated, unit, cost_rate, haul_rate}} plus
     whether the mix is unmapped (no cement/slag weights AND no mix design). Actuals
@@ -6580,8 +6604,9 @@ def _order_material_lines(o: Order, s: Session, mats: list, designs: list):
         if native <= 0:
             continue
         used = native * (TONS_PER_LB if to_ton else 1.0)
-        out[m.name] = {"unit": unit, "cost_rate": m.cost_rate or 0.0, "haul_rate": (m.haul_rate or 0.0) if unit == "ton" else 0.0,
-                       "used": used, "cost": used * (m.cost_rate or 0.0),
+        rate = _cost_rate_on(m, day)   # the pour day's $/unit (a price change isn't back-dated)
+        out[m.name] = {"unit": unit, "cost_rate": rate, "haul_rate": (m.haul_rate or 0.0) if unit == "ton" else 0.0,
+                       "used": used, "cost": used * rate,
                        "delivery": used * (m.haul_rate or 0.0) if unit == "ton" else 0.0,
                        "estimated": est > 0}
     is_unmapped = yds > 0 and not actuals.get("cement") and not actuals.get("slag") and design is None
@@ -6690,12 +6715,14 @@ def _profit_data(s: Session, frm, to) -> dict:
         o = next((x for x in orders if x.ref == r["ref"]), None)
         if o is None:
             continue
-        lines, is_unmapped = _order_material_lines(o, s, mats_all, designs)
+        lines, is_unmapped = _order_material_lines(o, s, mats_all, designs, day=_pour_date(o))
         d = days.get(_pour_date(o))
         for name, ln in lines.items():
             t = mat_tot.setdefault(name, {"name": name, "unit": ln["unit"], "cost_rate": ln["cost_rate"], "haul_rate": ln["haul_rate"],
                                           "used": 0.0, "cost": 0.0, "delivery": 0.0, "estimated": False})
             t["used"] += ln["used"]; t["cost"] += ln["cost"]; t["delivery"] += ln["delivery"]; t["estimated"] |= ln["estimated"]
+            # A window spanning a price change shows the blended $/unit actually paid.
+            t["cost_rate"] = (t["cost"] / t["used"]) if t["used"] else ln["cost_rate"]
             if d is not None:
                 d["materials"] += ln["cost"]; d["aggregate_delivery"] += ln["delivery"]
         r["materials"] = round(sum(ln["cost"] for ln in lines.values()), 2)
