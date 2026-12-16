@@ -176,15 +176,24 @@ _NOT_WATER_RE = re.compile(r"reduc|glenium|polyheed|pozzolith|wrda|daracem|\badv
                            r"x[\s-]*seed|\be5\b|fly\s*ash|\blfa\b", re.I)
 
 
-def _batched_wc(mats, totals):
-    """Water/cement ratio COMPUTED from the batched weights — actual water lb divided
-    by actual binder lb (Portland cement + slag) — instead of transcribed from the
-    printout's process block. The printed w/c is unreliable when the plant splits
-    the protocol over two sheets (the process block lands on page 2 and gets read
-    wrong), while the material rows are read from every page.
-    Sums the material rows first; falls back to the Σ totals block when the rows
-    don't carry both figures. Returns (wc or None, water_lb, binder_lb)."""
-    water = binder = 0.0
+def _batched_wc(mats, totals, cfg=None):
+    """Water/cement ratio COMPUTED from the batch weights instead of transcribed from
+    the printout's process block (the printed w/c is unreliable when the plant splits
+    the protocol over two sheets).
+
+    Water = the water batched PLUS the free moisture the wet sand and rock carried
+    in. That moisture is NOT taken from the plant's Σ Water (the batch computer's
+    sand setting runs high); it's an average set in ticket_config.json —
+    `sand_moisture_pct` (default 2.0) and `rock_moisture_pct` (default 0.3) —
+    applied to each aggregate's weighed (wet) actual: wet × m / (1 + m).
+    With no aggregate rows read, falls back to the Σ Water total.
+    Binder = Portland cement + slag actuals (else the Σ Binder).
+    Returns (wc or None, water_lb, binder_lb)."""
+    cfg = cfg or {}
+    m_sand = _num(cfg.get("sand_moisture_pct", 2.0)) / 100.0
+    m_rock = _num(cfg.get("rock_moisture_pct", 0.3)) / 100.0
+    water = binder = moisture = 0.0
+    saw_agg = False
     for row in mats or []:
         try:
             name, unit, _dens, _rec, _sv, av, _lim, _lab = row
@@ -193,15 +202,26 @@ def _batched_wc(mats, totals):
         n = str(name or ""); u = str(unit or "lb").strip().lower()
         if u not in ("", "lb", "lbs", "kg"):      # oz / fl oz admixtures are not water or binder
             continue
+        nl = n.lower(); av = float(av or 0)
+        if re.search(r"sand|\bfine\s*agg|agg\s*2|agg2", nl):
+            moisture += av * m_sand / (1 + m_sand); saw_agg = True
+            continue
+        if re.search(r"\bagg|gravel|rock|stone", nl):
+            moisture += av * m_rock / (1 + m_rock); saw_agg = True
+            continue
         if _NOT_WATER_RE.search(n):
             continue
-        if "water" in n.lower():
-            water += float(av or 0)
+        if "water" in nl:
+            water += av
         elif _BINDER_RE.search(n):
-            binder += float(av or 0)
-    if not (water > 0 and binder > 0):
-        water = _num((totals or {}).get("water_sum"))
-        binder = _num((totals or {}).get("binder_sum"))
+            binder += av
+    t = totals or {}
+    if saw_agg:
+        water += moisture
+    elif _num(t.get("water_sum")) > water:
+        water = _num(t.get("water_sum"))
+    if binder <= 0:
+        binder = _num(t.get("binder_sum"))
     wc = (water / binder) if (water > 0 and binder > 0) else None
     return wc, water, binder
 
@@ -247,7 +267,14 @@ def _to_generator_data(p, cfg):
     # w/c and binder weight come from the batched material rows, NOT the printed
     # process/totals blocks (see _batched_wc) — the printed w/c is mis-read on
     # two-page protocols.
-    wc_calc, water_lb, binder_calc = _batched_wc(mats, t)
+    wc_calc, water_lb, binder_calc = _batched_wc(mats, t, cfg)
+    # No aggregate rows and no Σ block read → the moisture is unknown and wc_calc
+    # counts only the added water (too low). Never go below the printed w/c then.
+    if not any(re.search(r"sand|agg|gravel|rock|stone", str(m[0] or ""), re.I) for m in mats) \
+            and not _num(t.get("water_sum")):
+        printed = max(_num(pr.get("wc_eq")), _num(pr.get("wc")))
+        if printed > 0 and (wc_calc is None or printed > wc_calc):
+            wc_calc = printed
     binder_lb = binder_calc if binder_calc > 0 else _num(t.get("binder_sum"))
     # Concrete slump shown on the ticket = REQUESTED (set) slump +/- 1.5", not the
     # measured actual value.
@@ -365,7 +392,7 @@ def _to_generator_data(p, cfg):
             "Ø Mixer load": pr.get("avg_mixer_load", "") or "-",
             "Concrete slump": concrete_slump,
             "Water correction": _with_gallons(pr.get("water_correction", "")),
-            "w/c (batched water ÷ binder)": f"{wc_calc:.2f}" if wc_calc is not None else "-",
+            "w/c (total water ÷ binder)": f"{wc_calc:.2f}" if wc_calc is not None else "-",
             "max w/c": f"{rule_wc:.2f}",
         },
         "binder_lb": binder_lb,
