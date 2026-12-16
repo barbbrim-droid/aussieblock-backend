@@ -119,7 +119,7 @@ def _mix_design_from(materials) -> dict:
     a 'unit' (lb for fiber, oz for liquids) since their cost rate is per that unit."""
     md = {k: {"design": "", "target": "", "actual": ""}
           for k in ["rock", "sand", "cement", "slag", "air", "water",
-                    "fiber", "retarder", "water_reducer", "e5_lfa"]}
+                    "fiber", "retarder", "water_reducer", "e5_lfa", "masterset_534"]}
     cem = [0.0, 0.0, 0.0]   # recipe / target / actual lb
     slag = [0.0, 0.0, 0.0]
     for row in materials or []:
@@ -149,6 +149,10 @@ def _mix_design_from(materials) -> dict:
         # either way), so match the distinctive "x-seed" token regardless of prefix.
         elif re.search(r"reduc|glenium|polyheed|pozzolith|wrda|daracem|\bwr\b|\badva\b|plastol|mira|x[\s-]*seed", n):
             md["water_reducer"] = adx
+        # MasterSet 534 — its own row (billed per gallon). Checked before the
+        # retarder match so a "MasterSet ..." name never lands on Delvo.
+        elif re.search(r"\b534\b", n):
+            md["masterset_534"] = adx
         # Set retarder — this plant uses "MasterSet DELVO" (a Type D retarder); also
         # catch generic retarder/stabilizer names.
         elif re.search(r"delvo|retard|stabiliz|recover|\bdtd\b", n):

@@ -169,6 +169,43 @@ def _with_gallons(s: str) -> str:
     return f"{(s or '').strip()} ({lb / 8.345:.1f} gal)"
 
 
+_BINDER_RE = re.compile(r"cem|portland|slag|binder", re.I)
+# Liquids/powders that carry "water" or "ash" in their name but are NOT batch water
+# or binder (water reducer, liquid fly ash) — skipped when summing water/binder.
+_NOT_WATER_RE = re.compile(r"reduc|glenium|polyheed|pozzolith|wrda|daracem|\badva\b|plastol|mira|"
+                           r"x[\s-]*seed|\be5\b|fly\s*ash|\blfa\b", re.I)
+
+
+def _batched_wc(mats, totals):
+    """Water/cement ratio COMPUTED from the batched weights — actual water lb divided
+    by actual binder lb (Portland cement + slag) — instead of transcribed from the
+    printout's process block. The printed w/c is unreliable when the plant splits
+    the protocol over two sheets (the process block lands on page 2 and gets read
+    wrong), while the material rows are read from every page.
+    Sums the material rows first; falls back to the Σ totals block when the rows
+    don't carry both figures. Returns (wc or None, water_lb, binder_lb)."""
+    water = binder = 0.0
+    for row in mats or []:
+        try:
+            name, unit, _dens, _rec, _sv, av, _lim, _lab = row
+        except (ValueError, TypeError):
+            continue
+        n = str(name or ""); u = str(unit or "lb").strip().lower()
+        if u not in ("", "lb", "lbs", "kg"):      # oz / fl oz admixtures are not water or binder
+            continue
+        if _NOT_WATER_RE.search(n):
+            continue
+        if "water" in n.lower():
+            water += float(av or 0)
+        elif _BINDER_RE.search(n):
+            binder += float(av or 0)
+    if not (water > 0 and binder > 0):
+        water = _num((totals or {}).get("water_sum"))
+        binder = _num((totals or {}).get("binder_sum"))
+    wc = (water / binder) if (water > 0 and binder > 0) else None
+    return wc, water, binder
+
+
 def _rule_max_wc(recipe: str) -> float:
     """Locked maximum water/cement ratio by mix design:
     TxDOT Class A & B = 0.60, Class C = 0.45, every other (non-TxDOT) mix = 0.70.
@@ -207,7 +244,11 @@ def _to_generator_data(p, cfg):
         ))
     t = p.get("totals", {}) or {}
     pr = p.get("process", {}) or {}
-    binder_lb = _num(t.get("binder_sum"))
+    # w/c and binder weight come from the batched material rows, NOT the printed
+    # process/totals blocks (see _batched_wc) — the printed w/c is mis-read on
+    # two-page protocols.
+    wc_calc, water_lb, binder_calc = _batched_wc(mats, t)
+    binder_lb = binder_calc if binder_calc > 0 else _num(t.get("binder_sum"))
     # Concrete slump shown on the ticket = REQUESTED (set) slump +/- 1.5", not the
     # measured actual value.
     _ss = re.search(r"[\d.]+", pr.get("slump_set") or "")
@@ -324,12 +365,13 @@ def _to_generator_data(p, cfg):
             "Ø Mixer load": pr.get("avg_mixer_load", "") or "-",
             "Concrete slump": concrete_slump,
             "Water correction": _with_gallons(pr.get("water_correction", "")),
-            "w/c": pr.get("wc", "") or "-",
-            "w/c eq.": pr.get("wc_eq", "") or "-",
+            "w/c (batched water ÷ binder)": f"{wc_calc:.2f}" if wc_calc is not None else "-",
             "max w/c": f"{rule_wc:.2f}",
         },
         "binder_lb": binder_lb,
-        "wc_eq": _num(pr.get("wc_eq")) or _num(pr.get("wc")),
+        # Drives the "Max Water Allowed to Add" box: computed ratio, never the printed one.
+        "wc_eq": wc_calc if wc_calc is not None else 0.0,
+        "water_lb": water_lb,
         "max_wc": rule_wc,
         "yards": yards,
         "req_slump": req_slump,

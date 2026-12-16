@@ -1134,6 +1134,7 @@ _MATERIAL_SPEC = {
     "Masterset Delvo":  ("retarder",      "oz",  False),
     "Water Reducer":    ("water_reducer", "oz",  False),
     "E5 LFA":           ("e5_lfa",        "oz",  False),
+    "MasterSet 534":    ("masterset_534", "oz",  False),
 }
 # Silos (on-hand draw-down) vs usage-only (just used + cost). order = display order.
 # `cost_rate` is the DELIVERED $/unit a material starts at; it's applied when the
@@ -1151,6 +1152,7 @@ DEFAULT_MATERIALS = [
     {"name": "Masterset Delvo",  "unit": "oz",  "track_inventory": False},
     {"name": "Water Reducer",    "unit": "oz",  "track_inventory": False},
     {"name": "E5 LFA",           "unit": "oz",  "track_inventory": False},
+    {"name": "MasterSet 534",    "unit": "oz",  "track_inventory": False},
 ]
 
 
@@ -1283,7 +1285,8 @@ def _actuals_from_bd(bd: str) -> dict:
     except (ValueError, TypeError):
         return {}
     out = {}
-    for key in ("cement", "slag", "rock", "sand", "fiber", "retarder", "water_reducer", "e5_lfa"):
+    for key in ("cement", "slag", "rock", "sand", "fiber", "retarder", "water_reducer", "e5_lfa",
+                "masterset_534"):
         v = pricing._num((md.get(key) or {}).get("actual"))
         if v > 0:
             out[key] = v
@@ -2228,7 +2231,10 @@ def _pricing_for(o: Order, s: Session, sheet: dict, key_name: dict, compute_mile
     # plant-added ones (e.g. Masterset Delvo) bill even though they're not in the
     # order's admixtures text. _ticket_actuals reliably maps the ticket row to its
     # key (e.g. a Delvo/retarder row -> 'retarder'); map back to the material name.
-    batched_adx = [key_name[k] for k in _ticket_actuals(o, s) if k in key_name]
+    # Each is a material row (name, unit, density, recipe, set, actual, …) so a
+    # per-gallon admixture (MasterSet 534) bills on the batched amount.
+    batched_adx = [(key_name[k], _MATERIAL_SPEC[key_name[k]][1], 0.0, 0.0, 0.0, v, 0.0, "")
+                   for k, v in _ticket_actuals(o, s).items() if k in key_name]
     # Road miles from the yard — resolved BEFORE pricing so the customer's bill can
     # include the distance haul (mixes are priced as pure concrete + bracket haul).
     # Use the stored value, else auto-compute once and cache it on the order.

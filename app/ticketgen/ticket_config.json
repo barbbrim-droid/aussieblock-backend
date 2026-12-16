@@ -34,6 +34,7 @@
     "3000 PSI": 0.6
   },
   "density_override": {
+    "534": 71.7,
     "X-Seed": 71.7,
     "Water Reducer": 71.7,
     "Reducer": 71.7,

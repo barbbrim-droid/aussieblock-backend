@@ -103,6 +103,7 @@ def _path() -> str:
 # touch an entry the office already added/edited under this name.
 DEFAULT_ADMIXTURES = [
     {"name": "MasterAir AE90", "rate": 5.0, "per": "yard"},
+    {"name": "MasterSet 534", "rate": 3.50, "per": "gallon"},
 ]
 
 
@@ -207,6 +208,74 @@ def _adx_lbs(name: str, order_admixtures: str, materials) -> float:
     return 0.0
 
 
+def _name_match(name: str, other: str) -> bool:
+    """A price-sheet admixture name matches a ticket/tracked material name when it
+    appears in it ignoring spaces ('Master Set Delvo' ~ 'MasterSet DELVO'), or when
+    every word of it does ('MasterSet 534' ~ 'MasterSet AC 534')."""
+    a, b = _norm(name), _norm(other)
+    if not a or not b:
+        return False
+    if a.replace(" ", "") in b.replace(" ", ""):
+        return True
+    words = b.split()
+    return all(w in words for w in a.split())
+
+
+_LB_FT3_PER_LB_GAL = 7.48052   # lb/ft³ ÷ this = lb/gal
+
+
+def _ticket_density(name: str) -> float:
+    """lb/ft³ for a material from ticket_config's density_override (first key found
+    in the name), or 0 when none matches."""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "ticketgen", "ticket_config.json"),
+                  encoding="utf-8") as fh:
+            over = json.load(fh).get("density_override") or {}
+    except (OSError, ValueError):
+        return 0.0
+    for key, val in over.items():
+        if key.lower() in (name or "").lower():
+            return _num(val)
+    return 0.0
+
+
+def _to_gallons(qty: float, unit: str, density: float, name: str) -> float:
+    """A batched liquid amount in gallons: fl oz ÷ 128, litres ÷ 3.785, lb via the
+    density (lb/ft³). 0 when the unit can't be converted."""
+    u = (unit or "").lower().replace(".", "").strip()
+    if u in ("gal", "gals", "gallon", "gallons"):
+        return qty
+    if "oz" in u:
+        return qty / 128.0
+    if u in ("l", "ltr", "liter", "litre", "liters", "litres"):
+        return qty / 3.78541
+    if u in ("lb", "lbs"):
+        dens = density if density > 0 else _ticket_density(name)
+        return qty / (dens / _LB_FT3_PER_LB_GAL) if dens > 0 else 0.0
+    return 0.0
+
+
+def _adx_gallons(name: str, order_admixtures: str, materials, yards: float) -> float:
+    """Total gallons of an admixture: the batched actual off the ticket (material
+    rows matching the name), else an 'Name: X oz/yd' (or gal/yd) dose on the order
+    × yards."""
+    total = 0.0
+    for mat in (materials or []):
+        if not isinstance(mat, (list, tuple)) or len(mat) < 6:
+            continue
+        if _name_match(name, str(mat[0])):
+            total += _to_gallons(_num(mat[5]), str(mat[1] or ""), _num(mat[2]), str(mat[0]))
+    if total > 0:
+        return total
+    for part in (order_admixtures or "").split(","):
+        if _name_match(name, part.split(":")[0]):
+            m = re.search(r":\s*([\d.]+)\s*(fl\s*oz|oz|gal)", part, re.I)
+            if m:
+                per_yd = float(m.group(1)) / (1.0 if "gal" in m.group(2).lower() else 128.0)
+                return per_yd * (yards or 0)
+    return 0.0
+
+
 def _adx_present(name: str, order_admixtures: str, materials) -> bool:
     """True when this admixture was used — named in the order's admixtures text OR
     batched on the ticket (materials). Matching ignores spaces so a sheet entry
@@ -217,7 +286,7 @@ def _adx_present(name: str, order_admixtures: str, materials) -> bool:
         return True
     for mat in (materials or []):
         mat_name = mat[0] if isinstance(mat, (list, tuple)) else str(mat)
-        if n and n in _norm(mat_name).replace(" ", ""):
+        if _name_match(name, mat_name):
             return True
     return False
 
@@ -337,7 +406,12 @@ def compute_pricing(sheet: dict, mix: str, customer: str, order_qty, load_qty,
         per = (adx.get("per") or "yard").lower()
         if not nm or rate <= 0 or not _adx_present(nm, order_admixtures, materials):
             continue
-        if per == "lb":
+        if per in ("gallon", "gal"):
+            gal = round(_adx_gallons(nm, order_admixtures, materials, lq), 2)
+            charge = round(rate * gal, 2)
+            if charge:
+                adx_lines.append({"label": f"{nm} ({gal:g} gal @ ${rate:.2f}/gal)", "amount": charge})
+        elif per == "lb":
             lbs_per_yd = _adx_lbs(nm, order_admixtures, materials)
             total_lbs = round(lbs_per_yd * lq, 2)
             charge = round(rate * total_lbs, 2)
