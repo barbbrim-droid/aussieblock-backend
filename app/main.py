@@ -1141,7 +1141,7 @@ _MATERIAL_SPEC = {
 # material is created and to an existing one whose rate is still 0 — a rate set on
 # the Materials screen is never overwritten.
 DEFAULT_MATERIALS = [
-    {"name": "Portland",         "unit": "ton", "track_inventory": True,  "cost_rate": 190.0},   # $/ton delivered
+    {"name": "Portland",         "unit": "ton", "track_inventory": True,  "cost_rate": 210.0},   # $/ton delivered
     {"name": "Slag",             "unit": "ton", "track_inventory": True,  "cost_rate": 165.0},   # $/ton delivered
     {"name": "Gravel",           "unit": "ton", "track_inventory": False, "cost_rate": 17.0, "haul_rate": 8.5},   # $/ton at the pit + $/ton to haul it in
     {"name": "Sand",             "unit": "ton", "track_inventory": False, "cost_rate": 15.0, "haul_rate": 8.5},
@@ -1220,9 +1220,10 @@ RATE_REVISIONS = [
     # haul changes; each material's pit price is left as the office set it.
     {"effective": "2026-12-14", "material": "Gravel", "haul_rate": 8.5},
     {"effective": "2026-12-14", "material": "Sand",   "haul_rate": 8.5},
-    # 2026-12-16: grey Portland cement is now $190/ton delivered (was $210).
-    # "was" keeps usage BEFORE the effective date costed at the old price.
-    {"effective": "2026-12-16", "material": "Portland", "cost_rate": 190.0, "was": 210.0},
+    # 2026-12-17: Portland is $210/ton delivered for every date. Undoes a $190
+    # rate briefly set on 2026-12-16 (that entry is removed, so no date is costed
+    # at $190); this entry puts $210 back on any DB that picked the $190 up.
+    {"effective": "2026-12-17", "material": "Portland", "cost_rate": 210.0},
 ]
 
 
