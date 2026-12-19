@@ -67,7 +67,7 @@ def render_ticket(data, out_path):
     _rcp = (d.get("order", {}).get("recipe", "") or "").lower()
     _is_txdot = "txdot" in _rcp or "class " in _rcp
     _mpl_rows = ((len(d.get("mpl") or []) + 1) // 2) if (d.get("mpl") and _is_txdot) else 0
-    _scaled_rows = (8                                              # ORDER INFORMATION
+    _scaled_rows = (7                                              # ORDER INFORMATION
                     + 5                                            # BATCHES (header + 4)
                     + max(len(d.get("materials") or []), MIN_MATERIAL_ROWS)  # BATCH INFORMATION
                     + 1 + max(len(d.get("totals") or {}), len(d.get("process") or {}))  # totals/process
@@ -160,7 +160,6 @@ def render_ticket(data, out_path):
     for k, v in [
         ("Plant", o["plant"]), ("Recipe no. / Name", o["recipe"]),
         ("Customer no. / Name", o["customer"]),
-        ("Construction site no. / Name", o["site_no"]),
         ("Construction Site Address", o["site_addr"]),
         ("Vehicle no. / VRN", o["vrn"]),
         ("Quantity", o["qty"]),
