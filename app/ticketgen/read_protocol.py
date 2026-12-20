@@ -53,6 +53,20 @@ def _astm(name, unit, cfg):
     return float(pct), f"+/-{pct:g}%"
 
 
+def _fix_ones(v):
+    """The plant printer's "1" is sometimes read as "!" ("!7,753.!0 lb", "Agg!").
+    A dornerBatch protocol never prints an exclamation mark, so every "!" is a 1.
+    Walks the whole reader output and must run BEFORE any number is parsed: _num()
+    would otherwise drop the digit and turn "!7,753" into 7753."""
+    if isinstance(v, str):
+        return v.replace("!", "1")
+    if isinstance(v, list):
+        return [_fix_ones(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _fix_ones(x) for k, x in v.items()}
+    return v
+
+
 TOOL = {
     "name": "emit_protocol",
     "description": "Return every field read off the Total Batch Protocol.",
@@ -109,6 +123,8 @@ PROMPT = (
     "water correction, w/c, w/c eq., max w/c.\n"
     "- In the Consistency block the 'Set value' is the REQUESTED/target slump — "
     "return it as slump_set (just the number, e.g. '5'). The 'Actual value' is slump.\n"
+    "- The printout never contains an exclamation mark: a character that looks like "
+    "'!' is the digit 1.\n"
     "Leave anything not present blank."
 )
 
@@ -147,7 +163,7 @@ def read_protocol(paths, cfg):
         if b.type == "tool_use":
             out = b.input
             break
-    return _to_generator_data(out, cfg)
+    return _to_generator_data(_fix_ones(out), cfg)
 
 
 def _uk_to_us_date(s: str) -> str:

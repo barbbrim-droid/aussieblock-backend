@@ -57,6 +57,23 @@ FIELDS = [
     "water_reducer", "retarder", "notes",
 ]
 
+# Free text, where a handwritten "!" can be genuine punctuation.
+_FREE_TEXT = {"customer", "job_address", "driver", "notes"}
+
+
+def _fix_ones(field, v):
+    """A "1" is sometimes read as "!". In number-type fields every "!" is a 1; in
+    free text only one touching a digit is ("!0617 Reny Ln", but not "Call first!")."""
+    v = str(v or "")
+    if field not in _FREE_TEXT:
+        return v.replace("!", "1")
+    prev = None
+    while prev != v:                      # repeat so a run like "!!5" resolves fully
+        prev = v
+        v = re.sub(r"(?<=\d)!|!(?=\d)", "1", v)
+    return v
+
+
 TOOL = {
     "name": "emit_ticket",
     "description": "Return the fields read off the Aussieblock delivery ticket.",
@@ -137,7 +154,7 @@ def read_ticket(path, cfg):
         if block.type == "tool_use":
             out = block.input
             break
-    data = {f: (out.get(f) or "") for f in FIELDS}
+    data = {f: _fix_ones(f, out.get(f)) for f in FIELDS}
     low = list(out.get("low_confidence", []))
 
     # --- snap the read customer to a real account from the roster ---
