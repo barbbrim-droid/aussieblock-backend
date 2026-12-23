@@ -139,6 +139,7 @@ from . import pricing
 from . import config
 from . import mixer
 from .pump import router as pump_router
+from .heater import router as heater_router
 
 
 async def keepalive_loop() -> None:
@@ -206,6 +207,9 @@ app.include_router(mixer.router)
 
 # Yard pump relay — driver PIN auth + ESP32 polling.
 app.include_router(pump_router)
+
+# Plant water heater/chiller: staff pick mode + temp; the ESP32 at the unit polls for it.
+app.include_router(heater_router)
 
 
 LOAD_SIZE_YD = 10.0   # one truck-load; orders over this are continuous pours, split into loads
