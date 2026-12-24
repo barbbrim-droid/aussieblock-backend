@@ -14,14 +14,14 @@
      Diesel pump relay IN, HIGH = pump on              26 -> 10
      Above-ground suction valve relay                  new   4
      Below-ground return valve relay                   new   5
-     Circulating pump relay (triggers SSR/contactor)   new   6
+     Circulating pump SSR input (3+), 10k to GND      new   6
      Fill valve lockout relay                          new   7
    Do not use 2, 8, 9 (boot pins), 18, 19 (USB) or 20, 21 (serial).
 
    NEW RELAYS: second relay board, jumpers on H (high trigger), its own 5V supply, grounds tied together.
      Suction  COM = 120V hot, NO = valve   relay on = OPEN
      Return   COM = 120V hot, NC = valve   relay on = CLOSED (stays open if this board dies)
-     Pump     COM = +5V, NO = SSR (+)      relay on = RUNS   (SSR (-) to 5V ground)
+     Pump     no relay: GPIO 6 = SSR (+), GND = SSR (-)
      Lockout  COM/NC in series with the fill valve hot wire, after the float relay
                                            relay on = LOCKED CLOSED (float keeps working if this board dies)
 
@@ -38,7 +38,7 @@
 #include "config.h"
 #include "water_logic.h"
 
-#define FW_VERSION "2.1-yard-c3"
+#define FW_VERSION "2.2-yard-c3"
 static const char *API = "https://aussieblock-api.onrender.com";
 static const char *DEVICE_ID = "yard_diesel_1";
 static const char *VALVE_STATION = "Water fill valve";

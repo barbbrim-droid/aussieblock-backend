@@ -103,9 +103,9 @@ def set_command(body: CommandIn, user: User = Depends(require_staff), s: Session
     """Change one or more outputs (staff only)."""
     r = _row(s)
     want = {k: getattr(r, k) if getattr(body, k) is None else getattr(body, k) for k in OUTPUTS}
-    if want["pump"] and not want["bg_return"]:
-        raise HTTPException(409, "The pump can't run with the below-ground return closed. "
-                                 "Stop the pump first, or open the return.")
+    if want["pump"] and not (want["bg_return"] or want["ag_suction"]):
+        raise HTTPException(409, "The pump needs the above-ground suction or the below-ground return open. "
+                                 "Open one first, or stop the pump.")
     for k in OUTPUTS:
         if getattr(r, k) != want[k]:
             setattr(r, k, want[k])
