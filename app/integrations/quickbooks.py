@@ -446,13 +446,59 @@ def backfill_customer_emails() -> dict:
     return {"ok": True, "mode": "live", "filled": filled}
 
 
+def name_key(name: str | None) -> str:
+    """Letters and digits only, lowercased, so "P&L Trucking" == "P & L Trucking."."""
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
+def find_customer_by_name(name: str) -> dict | None:
+    """The active QuickBooks customer with this name (ignoring case, spacing and
+    punctuation), or None. Raises httpx.HTTPError if QuickBooks can't be reached."""
+    if config.USE_MOCK_QBO:
+        return None
+    key = name_key(name)
+    with httpx.Client(timeout=20) as client:
+        raw = _query_customers(client, _access_token(client))
+    for c in raw:
+        if c.get("Active") is not False and key in (name_key(c.get("DisplayName")), name_key(c.get("CompanyName"))):
+            return c
+    return None
+
+
+def create_qbo_customer(name: str, phone: str = "", email: str = "") -> dict:
+    """Create a customer in QuickBooks. Returns {ok, qbo_id} or {ok: False, reason}."""
+    if config.USE_MOCK_QBO:
+        return {"ok": False, "reason": "QuickBooks isn't connected."}
+    payload: dict = {"DisplayName": name}
+    if phone:
+        payload["PrimaryPhone"] = {"FreeFormNumber": phone}
+    if email:
+        payload["PrimaryEmailAddr"] = {"Address": email}
+    with httpx.Client(timeout=20) as client:
+        token = _access_token(client)
+        resp = client.post(f"{config.QBO_API_BASE}/v3/company/{config.QBO_REALM_ID}/customer",
+                           params={"minorversion": config.QBO_MINOR_VERSION},
+                           headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                           json=payload)
+    if resp.status_code >= 400:
+        try:
+            err = resp.json().get("Fault", {}).get("Error", [{}])[0]
+        except ValueError:
+            err = {}
+        if str(err.get("code")) == "6240":   # names are unique across customers, vendors and employees
+            return {"ok": False, "reason": "QuickBooks already uses that name for a vendor, employee or inactive customer."}
+        return {"ok": False, "reason": err.get("Detail") or f"QuickBooks returned an error ({resp.status_code})."}
+    return {"ok": True, "qbo_id": str(resp.json()["Customer"]["Id"])}
+
+
 def import_customers_from_quickbooks() -> dict:
     """Pull the QuickBooks customer roster into the local Customer table.
 
     Upserts by qbo_id (so it's safe to re-run): existing rows are refreshed,
-    new ones created, inactive QuickBooks customers skipped. Existing local
-    customers without a qbo_id (e.g. demo seed) are left untouched. Mock mode
-    no-ops with a reason.
+    new ones created, inactive QuickBooks customers skipped. A customer added on
+    the dashboard before they were in QuickBooks (no qbo_id yet) is linked by name
+    when they show up there, so they never end up listed twice. Mock mode no-ops
+    with a reason.
     """
     if config.USE_MOCK_QBO:
         return {"imported": False, "mode": "mock",
@@ -463,6 +509,8 @@ def import_customers_from_quickbooks() -> dict:
 
     created = updated = skipped = 0
     with Session(engine) as s:
+        unlinked = {name_key(c.name): c
+                    for c in s.exec(select(Customer).where(Customer.qbo_id == None)).all()}  # noqa: E711
         for c in raw:
             if c.get("Active") is False:
                 skipped += 1
@@ -471,9 +519,13 @@ def import_customers_from_quickbooks() -> dict:
             name = c.get("DisplayName") or c.get("CompanyName") or f"Customer {qbo_id}"
             contact = _customer_contact(c)
             existing = s.exec(select(Customer).where(Customer.qbo_id == qbo_id)).first()
+            if not existing and name_key(name) in unlinked:
+                existing = unlinked.pop(name_key(name))
+                existing.qbo_id = qbo_id
+                existing.acct_no = f"QB-{qbo_id}"
             if existing:
                 existing.name = name
-                existing.contact = contact
+                existing.contact = contact or existing.contact   # keep a phone typed here if QuickBooks has none
                 s.add(existing)
                 updated += 1
             else:

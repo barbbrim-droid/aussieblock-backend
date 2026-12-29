@@ -131,6 +131,7 @@ from .integrations.moby_mix_csv import import_orders_from_csv
 from .integrations.quickbooks import (
     get_billing_for_customer, sync_ar_from_quickbooks, qbo_sync_loop,
     import_customers_from_quickbooks, backfill_customer_emails, get_invoice_pay_link,
+    name_key, find_customer_by_name, create_qbo_customer,
     create_cod_invoice, cod_link_from_existing, cod_invoice_status,
 )
 from .integrations.sms import send_sms
@@ -4315,6 +4316,74 @@ def list_customers(background: BackgroundTasks, user: User = Depends(require_sal
          "set_price": set_price.get(pricing._norm(c.name))}
         for c in customers
     ]
+
+
+class CustomerIn(BaseModel):
+    """Body for adding a customer who isn't in QuickBooks yet."""
+    name: str
+    phone: str = ""
+    email: str = ""
+    add_to_quickbooks: bool = False   # also create them in QuickBooks (full staff only)
+
+
+@app.post("/customers")
+def create_customer(body: CustomerIn, user: User = Depends(require_sales),
+                    s: Session = Depends(get_session)):
+    """Add a customer from the dashboard (staff or sales), ready to order right away.
+
+    Never makes a duplicate: a name already on the dashboard returns that customer
+    (existed=True), and one already in QuickBooks is linked to it. The dashboard
+    customer is saved first, so a QuickBooks problem can't hold up an order; it
+    comes back as `warning`. Unlinked customers are matched by name on later syncs."""
+    name = " ".join(body.name.split())
+    phone, email = body.phone.strip(), body.email.strip().lower()
+    if not name_key(name):
+        raise HTTPException(422, "Enter the customer's name")
+    if len(name) > 100 or ":" in name:
+        raise HTTPException(422, "The name must be under 100 characters, with no colon")
+    if email and not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", email):
+        raise HTTPException(422, "That email doesn't look right")
+
+    def reply(c: Customer, existed: bool, quickbooks: str, warning: str | None = None) -> dict:
+        return {"id": c.id, "name": c.name, "contact": c.contact, "email": c.email, "cod": c.cod,
+                "existed": existed, "quickbooks": quickbooks, "warning": warning}
+
+    key = name_key(name)
+    for c in s.exec(select(Customer)).all():
+        if name_key(c.name) == key:
+            return reply(c, True, "linked" if c.qbo_id else "none")
+
+    c = Customer(name=name, acct_no="", terms="Net 10", contact=phone, email=email or None)
+    s.add(c); s.commit(); s.refresh(c)
+    c.acct_no = f"AB-{c.id}"
+    s.add(c); s.commit(); s.refresh(c)
+    print(f"POST /customers  {user.email} added {name}")
+    if config.USE_MOCK_QBO:
+        return reply(c, False, "none", "QuickBooks isn't connected." if body.add_to_quickbooks else None)
+
+    status, warning, qbo_id = "none", None, None
+    try:
+        found = find_customer_by_name(name)
+        if found:
+            status, qbo_id = "linked", str(found["Id"])
+        elif body.add_to_quickbooks and user.role == "staff":
+            res = create_qbo_customer(name, phone, email)
+            if res["ok"]:
+                status, qbo_id = "created", res["qbo_id"]
+            else:
+                warning = res["reason"]
+    except Exception as e:   # network/token trouble: the customer is saved either way
+        print("QuickBooks customer add failed:", e)
+        warning = "Couldn't reach QuickBooks. Check there before adding them by hand."
+    if qbo_id:
+        s.refresh(c)         # a background sync may have linked it meanwhile
+        taken = s.exec(select(Customer).where(Customer.qbo_id == qbo_id, Customer.id != c.id)).first()
+        if taken:            # already here under a different display name; use that one
+            s.delete(c); s.commit()
+            return reply(taken, True, "linked")
+        c.qbo_id, c.acct_no = qbo_id, f"QB-{qbo_id}"
+        s.add(c); s.commit(); s.refresh(c)
+    return reply(c, False, status, warning)
 
 
 @app.post("/customers/backfill-emails")
