@@ -54,12 +54,27 @@ def _astm(name, unit, cfg):
 
 
 def _fix_ones(v):
-    """The plant printer's "1" is sometimes read as "!" ("!7,753.!0 lb", "Agg!").
-    A dornerBatch protocol never prints an exclamation mark, so every "!" is a 1.
-    Walks the whole reader output and must run BEFORE any number is parsed: _num()
-    would otherwise drop the digit and turn "!7,753" into 7753."""
+    """dornerBatch prints "!" as a manual-intervention flag before any value an
+    operator keyed in by hand (the legend reads: ! in the field [Actual value] ->
+    Manual Intervention).  The vision reader picks that up as part of the string,
+    e.g. "!543.74" for slag actual.
+
+    Separately, the OCR sometimes misreads the printed digit "1" as "!" —
+    e.g. "!7,753.!0 lb" should be "17,753.10 lb".
+
+    Rule:
+      "!" NOT sandwiched between two digits is a manual-intervention flag or a
+      trailing flag — STRIP it.  ("!543.74" -> "543.74", "300!" -> "300")
+      "!" between two digits (like "2!0") is a misread 1 — REPLACE with "1".
+    Walks the whole reader output and must run BEFORE any number is parsed."""
     if isinstance(v, str):
-        return v.replace("!", "1")
+        # First strip "!" that is NOT between two digits (manual-intervention flags).
+        # (?<!\d)! matches "!" not preceded by a digit; !(?!\d) matches "!" not
+        # followed by a digit.  Together they catch leading, trailing, and isolated.
+        v = re.sub(r"(?<!\d)!|!(?!\d)", "", v)
+        # Then replace any remaining "!" (sandwiched between digits) with "1".
+        v = v.replace("!", "1")
+        return v
     if isinstance(v, list):
         return [_fix_ones(x) for x in v]
     if isinstance(v, dict):
@@ -123,8 +138,10 @@ PROMPT = (
     "water correction, w/c, w/c eq., max w/c.\n"
     "- In the Consistency block the 'Set value' is the REQUESTED/target slump — "
     "return it as slump_set (just the number, e.g. '5'). The 'Actual value' is slump.\n"
-    "- The printout never contains an exclamation mark: a character that looks like "
-    "'!' is the digit 1.\n"
+    "- An exclamation mark '!' before a number (like '!543.74') is a manual-"
+    "intervention flag — copy it as-is including the '!', do NOT replace it with "
+    "the digit 1. A character that looks like '!' INSIDE a run of digits (like "
+    "'2!0' where it cannot be a flag) is the digit 1.\n"
     "Leave anything not present blank."
 )
 
