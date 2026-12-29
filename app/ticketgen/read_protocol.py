@@ -261,9 +261,12 @@ def _batched_wc(mats, totals, cfg=None):
 
 def _rule_max_wc(recipe: str) -> float:
     """Locked maximum water/cement ratio by mix design:
-    TxDOT Class A & B = 0.60, Class C = 0.45, every other (non-TxDOT) mix = 0.70.
+    Flowable fill = 2.50, TxDOT Class A & B = 0.60, Class C = 0.45,
+    every other (non-TxDOT) mix = 0.70.
     Enforced here regardless of what the protocol prints."""
     n = (recipe or "").lower()
+    if re.search(r"flow(able)?\s*fill", n):
+        return 2.50
     if re.search(r"class\s*c\b", n):
         return 0.45
     if re.search(r"class\s*[ab]\b", n):
@@ -273,7 +276,10 @@ def _rule_max_wc(recipe: str) -> float:
 
 def _to_generator_data(p, cfg):
     o = p.get("order", {}) or {}
-    rule_wc = _rule_max_wc(o.get("recipe", "") or "")
+    # Check both the order's mix name AND the plant's recipe for the max w/c rule
+    # (same pattern as the slump logic below — either can identify flowable fill).
+    _wc_mixes = f"{(cfg.get('_pricing') or {}).get('mix') or ''} | {o.get('recipe') or ''}"
+    rule_wc = _rule_max_wc(_wc_mixes)
     # dornerBatch prints dates DD/MM/YYYY; show them US-style MM/DD/YYYY.
     batches = [(b.get("no", ""), _uk_to_us_date(b.get("time", "")), b.get("qty", "")) for b in (p.get("batches") or [])]
     # Report date should match the PRODUCTION date (the batch prod time), not the
