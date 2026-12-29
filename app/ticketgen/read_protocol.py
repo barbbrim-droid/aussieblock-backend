@@ -294,8 +294,11 @@ def _to_generator_data(p, cfg):
     binder_lb = binder_calc if binder_calc > 0 else _num(t.get("binder_sum"))
     # Concrete slump shown on the ticket = the yard's standard target slump and
     # tolerance from ticket_config.json (slump_in / slump_tol_in, default 5" +/- 1"),
-    # not the plant's set or measured value.
-    req = f"{_num(cfg.get('slump_in', 5)):g}"
+    # not the plant's set or measured value. Flowable fill has its own target
+    # (slump_flowable_in, default 8"), told by the order's mix or the plant's recipe.
+    mixes = f"{(cfg.get('_pricing') or {}).get('mix') or ''} | {o.get('recipe') or ''}"
+    flowable = re.search(r"flow(able)?\s*fill", mixes, re.I)
+    req = f"{_num(cfg.get('slump_flowable_in', 8) if flowable else cfg.get('slump_in', 5)):g}"
     tol = f"{_num(cfg.get('slump_tol_in', 1)):g}"
     req_slump = f"{req} in"
     concrete_slump = f"{req} in (+/- {tol} in)"
